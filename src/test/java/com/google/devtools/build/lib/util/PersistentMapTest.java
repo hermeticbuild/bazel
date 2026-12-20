@@ -75,7 +75,7 @@ public final class PersistentMapTest {
     }
 
     @Override
-    protected boolean shouldKeepJournal() {
+    protected boolean shouldKeepJournal(long mapBytes, long journalBytes) {
       return keepJournal;
     }
   }
@@ -209,7 +209,7 @@ public final class PersistentMapTest {
     map.put("foo", "bar");
     map.save();
 
-    // Keep the second entry out of the on-disk journal, so that only the map file is at play.
+    // The journal contains only baz after save() flushes it. Recovering foo requires the map file.
     map.flushJournal = false;
     map.put("baz", "bang");
     failRename = true;
@@ -217,8 +217,8 @@ public final class PersistentMapTest {
     assertThat(e).hasMessageThat().contains("injected rename failure");
     failRename = false;
 
-    createMap(); // create a new map
-    assertThat(map).containsExactly("foo", "bar");
+    createMap();
+    assertThat(map).containsExactly("foo", "bar", "baz", "bang");
   }
 
   @Test
@@ -256,6 +256,21 @@ public final class PersistentMapTest {
     map.save();
     assertThat(map).hasSize(1);
     assertThat(journalFile.exists()).isFalse();
+  }
+
+  @Test
+  public void save_failedAppend_reportsFailureAndRecoversPendingEntry() throws Exception {
+    map.keepJournal = true;
+    map.flushJournal = false;
+    map.put("foo", "bar");
+    journalFile.createDirectoryAndParents();
+
+    assertThrows(IOException.class, () -> map.save());
+    journalFile.delete();
+    map.save();
+
+    createMap();
+    assertThat(map).containsEntry("foo", "bar");
   }
 
   @Test
