@@ -91,6 +91,23 @@ SH
   expect_log "90s exceeds the 89s limit for numeric timeouts"
   expect_log "half of the configured short timeout of 179s"
   expect_log "Lower the value or use a named timeout"
+
+  bazel test --test_output=all --test_timeout=30,-1,-1,-1 \
+      --max_numeric_test_timeout=90 --build_event_json_file="$TEST_TMPDIR/events" \
+      "//$pkg:all" &>"$TEST_log" || fail "independent numeric limit rejected"
+  expect_log "deadline=30$"
+  expect_log "deadline=90$"
+  grep -q '"testTimeout":"90s"' "$TEST_TMPDIR/events" || fail "wrong numeric timeout in BEP"
+
+  bazel test --nobuild --test_timeout=300,-1,-1,-1 \
+      --max_numeric_test_timeout=89 "//$pkg:wrapped" &>"$TEST_log" \
+      && fail "explicit limit should still apply when half of short is larger"
+  expect_log "90s exceeds the 89s limit for numeric timeouts (--max_numeric_test_timeout)"
+
+  bazel test --test_output=all --test_timeout=45 \
+      --max_numeric_test_timeout=90 "//$pkg:wrapped" &>"$TEST_log" \
+      || fail "uniform override rejected"
+  expect_log "deadline=45$"
 }
 
 function test_passing_test_is_reported_correctly() {

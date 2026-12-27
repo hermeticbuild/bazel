@@ -157,14 +157,19 @@ public class TestTargetProperties {
     if (requested == null) {
       return configured;
     }
-    long maxSeconds = configured.toSeconds() / 2;
+    int limit = testConfiguration.getMaxNumericTestTimeout();
+    long maxSeconds = limit == 0 ? configured.toSeconds() / 2 : limit;
     if (requested.toSeconds() > maxSeconds) {
+      String limitSource =
+          limit == 0
+              ? "half of the configured short timeout of " + configured.toSeconds() + "s"
+              : "--max_numeric_test_timeout";
       ruleContext.attributeError(
           "timeout",
           String.format(
-              "%ds exceeds the %ds limit for numeric timeouts (half of the configured short"
-                  + " timeout of %ds). Lower the value or use a named timeout",
-              requested.toSeconds(), maxSeconds, configured.toSeconds()));
+              "%ds exceeds the %ds limit for numeric timeouts (%s). Lower the value or use a named"
+                  + " timeout",
+              requested.toSeconds(), maxSeconds, limitSource));
     }
     // A uniform --test_timeout override applies to every test, including when debugging.
     return timeouts.values().stream().allMatch(configured::equals) ? configured : requested;
