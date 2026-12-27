@@ -36,6 +36,7 @@ import com.google.devtools.build.lib.util.EnvVar;
 import com.google.devtools.build.lib.util.Pair;
 import com.google.devtools.build.lib.util.RegexFilter;
 import com.google.devtools.common.options.BoolOrEnumConverter;
+import com.google.devtools.common.options.Converters;
 import com.google.devtools.common.options.Option;
 import com.google.devtools.common.options.OptionDefinition;
 import com.google.devtools.common.options.OptionDocumentationCategory;
@@ -123,6 +124,18 @@ public class TestConfiguration extends Fragment {
             -1 tells blaze to use its default timeouts for that category.
             """)
     public abstract Map<TestTimeout, Duration> getTestTimeout();
+
+    @Option(
+        name = "max_numeric_test_timeout",
+        defaultValue = "0",
+        converter = Converters.NonNegativeIntegerConverter.class,
+        documentationCategory = OptionDocumentationCategory.TESTING,
+        effectTags = {OptionEffectTag.LOADING_AND_ANALYSIS},
+        help =
+            "Largest timeout in seconds that a test rule may specify numerically. By default (0),"
+                + " the limit is half the configured short timeout. Set an explicit limit to"
+                + " tune the named categories independently of per-test deadlines.")
+    public abstract int getMaxNumericTestTimeout();
 
     @Option(
         name = "default_test_resources",
@@ -451,6 +464,10 @@ public class TestConfiguration extends Fragment {
   /** Returns test timeout mapping as set by --test_timeout options. */
   public ImmutableMap<TestTimeout, Duration> getTestTimeout() {
     return testTimeout;
+  }
+
+  public int getMaxNumericTestTimeout() {
+    return options.getMaxNumericTestTimeout();
   }
 
   /** Returns test resource mapping as set by --default_test_resources options. */
