@@ -132,6 +132,21 @@ public class GlobCache {
       return true;
     }
 
+    Traversal traversal = filesystemOps.readdirPaths.get(directory);
+    if (traversal != null && traversal != Traversal.UNCHECKED) {
+      return traversal == Traversal.DESCEND;
+    }
+
+    boolean descend = computeShouldTraverse(directory);
+    if (traversal == Traversal.UNCHECKED) {
+      // A literal glob can reach a directory without reading it. Cache the decision only for
+      // directories recorded by readdir so the filesystem operation cost stays unchanged.
+      filesystemOps.readdirPaths.replace(directory, descend ? Traversal.DESCEND : Traversal.SKIP);
+    }
+    return descend;
+  }
+
+  private boolean computeShouldTraverse(Path directory) {
     PathFragment subPackagePath =
         packageId.getPackageFragment().getRelative(directory.relativeTo(packageDirectory));
 
@@ -364,6 +379,12 @@ public class GlobCache {
     }
   }
 
+  private enum Traversal {
+    UNCHECKED,
+    DESCEND,
+    SKIP
+  }
+
   /**
    * A {@link FilesystemOps} implementation that delegates to a {@link SyscallCache} but also
    * computes a total cost of the unique filesystem operations (regardless or not if there were
@@ -375,7 +396,7 @@ public class GlobCache {
   private static class CountingFilesystemOps implements FilesystemOps {
     private final SyscallCache syscallCache;
     private final ConcurrentHashMap<Path, Boolean> statPaths = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Path, Boolean> readdirPaths = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Path, Traversal> readdirPaths = new ConcurrentHashMap<>();
     private final LongAdder direntCount = new LongAdder();
 
     private CountingFilesystemOps(SyscallCache syscallCache) {
@@ -391,7 +412,7 @@ public class GlobCache {
 
     @Override
     public Collection<Dirent> readdir(Path path) throws IOException {
-      boolean uniqueOp = readdirPaths.putIfAbsent(path, Boolean.TRUE) == null;
+      boolean uniqueOp = readdirPaths.putIfAbsent(path, Traversal.UNCHECKED) == null;
       Collection<Dirent> result = syscallCache.readdir(path);
       if (uniqueOp) {
         direntCount.add(result.size());
