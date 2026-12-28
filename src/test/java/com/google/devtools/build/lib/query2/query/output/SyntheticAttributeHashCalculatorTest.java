@@ -15,6 +15,7 @@
 package com.google.devtools.build.lib.query2.query.output;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableMap;
@@ -26,6 +27,7 @@ import com.google.devtools.build.lib.query2.proto.proto2api.Build.Attribute.Disc
 import com.google.devtools.build.lib.vfs.DigestHashFunction;
 import com.google.testing.junit.testparameterinjector.TestParameter;
 import com.google.testing.junit.testparameterinjector.TestParameterInjector;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Function;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -33,6 +35,133 @@ import org.junit.runner.RunWith;
 /** Tests for {@link SyntheticAttributeHashCalculator}. */
 @RunWith(TestParameterInjector.class)
 public class SyntheticAttributeHashCalculatorTest extends PackageLoadingTestCase {
+
+  @Test
+  public void failedAndNestedNativeHashesLeaveNextDigestIntact() throws Exception {
+    scratch.file(
+        "reuse/BUILD",
+        """
+        genrule(name = "a", srcs = ["s1", "s2"], outs = ["out1"], cmd = "echo one > $@")
+        genrule(name = "b", outs = ["out2"], cmd = "echo two > $@")
+        """);
+    Rule a = (Rule) getTarget("//reuse:a");
+    Rule b = (Rule) getTarget("//reuse:b");
+    var function = DigestHashFunction.SHA256.getHashFunction();
+    var oracle = new SyntheticAttributeHashCalculator.NativeAttributeHasher(value -> value);
+    String before = oracle.compute(a, function);
+    String nested = oracle.compute(b, function);
+    var throwing =
+        new SyntheticAttributeHashCalculator.NativeAttributeHasher(
+            value -> {
+              if ("echo one > $@".equals(value)) {
+                throw new IllegalArgumentException("injected");
+              }
+              return value;
+            });
+    assertThrows(IllegalArgumentException.class, () -> throwing.compute(a, function));
+    assertThat(throwing.compute(b, function)).isEqualTo(nested);
+    var recursive =
+        new SyntheticAttributeHashCalculator.NativeAttributeHasher(
+            value -> {
+              if ("echo one > $@".equals(value)) {
+                assertThat(oracle.compute(b, function)).isEqualTo(nested);
+              }
+              return value;
+            });
+    assertThat(recursive.compute(a, function)).isEqualTo(before);
+    assertThat(recursive.compute(b, function)).isEqualTo(nested);
+  }
+
+  @Test
+  public void nativeHashPreservesEmptyLongAndExternalLabelValues() throws Exception {
+    scratch.file(
+        "fieldparts/BUILD",
+        StandardCharsets.UTF_8,
+        """
+        genrule(
+            name = "paths",
+            cmd = "echo done > $@",
+            srcs = [
+                "//:root",
+                "//lib:data",
+                "@@visible+//dep:thing",
+                "@not_mapped//dep:thing",
+                "//data:café",
+                # The //fieldparts: prefix is 13 bytes. Cross the 127/128 varint boundary.
+                "x" * 114,
+                "x" * 115,
+                # Fill the 256-byte label buffer exactly, then exceed it by one.
+                "x" * 243,
+                "x" * 244,
+                "x" * 16384,
+            ],
+            outs = ["out"],
+            tags = ["one", "two", "t" * 8193],
+        )
+        genrule(name = "empty", cmd = "touch $@", srcs = [], outs = ["other"])
+        """);
+    assertNativeHashMatchesGenerated(
+        "//fieldparts:paths", "//fieldparts:empty", "//fieldparts:paths");
+  }
+
+  @Test
+  public void nativeHashPreservesNodepLabelAndLabelList() throws Exception {
+    // toolchain and target_settings are NODEP_LABEL and NODEP_LABEL_LIST, respectively.
+    scratch.file(
+        "registration/BUILD",
+        """
+        toolchain(
+            name = "tc",
+            toolchain_type = "//tools:type",
+            toolchain = "@@visible+//tools:impl",
+            target_settings = ["//conditions:first", "//conditions:second"],
+        )
+        """);
+    assertNativeHashMatchesGenerated("//registration:tc");
+  }
+
+  @Test
+  public void nativeHashMatchesGeneratedAttributeEncoding() throws Exception {
+    scratch.file(
+        "wire/BUILD",
+        """
+        config_setting(name = "enable", values = {"compilation_mode": "opt"})
+        genrule(name = "empty", cmd = "echo done", outs = ["out1"])
+        genrule(
+            name = "plain",
+            cmd = "echo done > $@",
+            outs = ["out2"],
+            srcs = ["input1", "input2"],
+            tags = ["first", "second"],
+        )
+        genrule(
+            name = "select",
+            cmd = "touch $@",
+            outs = ["out3"],
+            srcs = select({"//conditions:default": [], ":enable": ["input1"]}),
+        )
+        """);
+    assertNativeHashMatchesGenerated(
+        "//wire:empty", "//wire:plain", "//wire:select", "//wire:plain", "//wire:empty");
+  }
+
+  private void assertNativeHashMatchesGenerated(String... labels) throws Exception {
+    var hasher = new SyntheticAttributeHashCalculator.NativeAttributeHasher(value -> value);
+    var function = DigestHashFunction.SHA256.getHashFunction();
+    for (String label : labels) {
+      Rule rule = (Rule) getTarget(label);
+      String generated =
+          SyntheticAttributeHashCalculator.compute(
+              rule,
+              ImmutableMap.of(),
+              /* extraDataForAttrHash= */ "",
+              function,
+              /* includeAttributeSourceAspects= */ false,
+              /* includeStarlarkRuleEnv= */ true,
+              /* canonicalizeLabelSelects= */ true);
+      assertWithMessage(label).that(hasher.compute(rule, function)).isEqualTo(generated);
+    }
+  }
 
   @Test
   public void testComputeAttributeChangeChangesHash() throws Exception {
