@@ -99,6 +99,16 @@ EOF
 # Test that access to runfiles works (in general, and under our test environment
 # specifically).
 function test_can_access_runfiles() {
+  check_runfiles "@rules_python//python/runfiles" "python.runfiles"
+}
+
+function test_legacy_bazel_tools_runfiles() {
+  check_runfiles "@bazel_tools//tools/python/runfiles:runfiles" "bazel_tools.tools.python.runfiles"
+}
+
+function check_runfiles() {
+  local dep="$1"
+  local package="$2"
   mkdir -p test
 
   cat > test/BUILD << EOF
@@ -107,7 +117,7 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 py_binary(
   name = "main",
   srcs = ["main.py"],
-  deps = ["@rules_python//python/runfiles"],
+  deps = ["${dep}"],
   data = ["data.txt"],
 )
 EOF
@@ -117,7 +127,7 @@ abcdefg
 EOF
 
   cat > test/main.py << EOF
-from python.runfiles import runfiles
+from ${package} import runfiles
 
 r = runfiles.Create()
 path = r.Rlocation("_main/test/data.txt")

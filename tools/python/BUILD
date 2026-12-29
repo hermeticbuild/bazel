@@ -15,6 +15,8 @@ filegroup(
 
 filegroup(
     name = "embedded_tools",
-    srcs = glob(["**"]),
+    srcs = glob(["**"]) + [
+        "//tools/python/runfiles:embedded_tools",
+    ],
     visibility = ["//tools:__pkg__"],
 )
