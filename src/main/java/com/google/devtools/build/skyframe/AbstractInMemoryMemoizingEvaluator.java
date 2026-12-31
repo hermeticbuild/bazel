@@ -42,7 +42,6 @@ import com.google.devtools.build.skyframe.SkyframeGraphStatsEvent.EvaluationStat
 import com.google.errorprone.annotations.ForOverride;
 import java.io.PrintStream;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -598,10 +597,13 @@ public abstract class AbstractInMemoryMemoizingEvaluator implements MemoizingEva
 
   private void collectUnreferencedNodesToDelete() {
     // Evaluation is quiescent here: a node that lost a parent may have acquired another one.
-    var candidates = new ArrayDeque<>(progressReceiver.getAndClearOrphanCandidates());
-    if (!keepEdges) {
+    Set<SkyKey> orphanCandidates = progressReceiver.getAndClearOrphanCandidates();
+    if (!keepEdges || orphanCandidates.isEmpty()) {
       return;
     }
+    // Queue a shared child only once to avoid repeatedly copying its reverse deps. Removing it
+    // from the queue lets us check it again if we later mark another parent for deletion.
+    var candidates = new LinkedHashSet<>(orphanCandidates);
     while (!candidates.isEmpty()) {
       SkyKey key = candidates.removeFirst();
       if (valuesToDelete.contains(key)) {
@@ -624,7 +626,7 @@ public abstract class AbstractInMemoryMemoizingEvaluator implements MemoizingEva
         // Collect descendants in the same batch when all their parents will also be deleted.
         for (SkyKey dep : entry.getDirectDeps()) {
           if (dep.canBeDeletedWhenUnreferenced()) {
-            candidates.addLast(dep);
+            candidates.add(dep);
           }
         }
       }
